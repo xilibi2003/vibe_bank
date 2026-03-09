@@ -3,18 +3,16 @@ pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "./IERC1363Receiver.sol";
-import "./IERC1363Spender.sol";
 
 /**
  * @title ERC1363Token
  * @dev 基于 ERC1363 标准实现的具备回调功能的 ERC20 Token。
  *
- *      ERC1363 在 ERC20 基础上新增了三个核心函数：
+ *      ERC1363 在 ERC20 基础上新增了两个核心函数：
  *      1. `transferAndCall`    - 转账并触发接收方合约的 `onTransferReceived` 回调
  *      2. `transferFromAndCall`- transferFrom 并触发接收方合约的 `onTransferReceived` 回调
- *      3. `approveAndCall`     - 授权并触发被授权方合约的 `onApprovalReceived` 回调
  *
- *      核心优势：让用户只需一笔交易就能完成"转账+通知"或"授权+操作"，
+ *      核心优势：让用户只需一笔交易就能完成"转账+通知"，
  *      极大简化了 DeFi 协议的交互流程（原 ERC20 需要两笔交易）。
  *
  *      参考标准：https://eips.ethereum.org/EIPS/eip-1363
@@ -28,9 +26,7 @@ contract ERC1363Token is ERC20 {
     bytes4 private constant ON_TRANSFER_RECEIVED =
         bytes4(keccak256("onTransferReceived(address,address,uint256,bytes)"));
 
-    /// @dev IERC1363Spender.onApprovalReceived 的 bytes4 选择器
-    bytes4 private constant ON_APPROVAL_RECEIVED =
-        bytes4(keccak256("onApprovalReceived(address,uint256,bytes)"));
+
 
     // ──────────────────────────────────────────────────────────────────────────
     // 事件
@@ -45,13 +41,7 @@ contract ERC1363Token is ERC20 {
         bytes data
     );
 
-    /// @dev 当 approveAndCall 成功完成回调时触发
-    event ApprovalWithCallback(
-        address indexed owner,
-        address indexed spender,
-        uint256 amount,
-        bytes data
-    );
+
 
     // ──────────────────────────────────────────────────────────────────────────
     // 构造函数
@@ -160,50 +150,6 @@ contract ERC1363Token is ERC20 {
         return true;
     }
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // ERC1363 核心函数 —— approveAndCall
-    // ──────────────────────────────────────────────────────────────────────────
-
-    /**
-     * @notice 授权 Token 并触发被授权合约的 `onApprovalReceived` 回调（不附带额外数据）
-     * @param spender   被授权的合约地址（必须实现 IERC1363Spender）
-     * @param amount    授权数量
-     * @return bool     始终返回 true，失败时 revert
-     */
-    function approveAndCall(
-        address spender,
-        uint256 amount
-    ) external returns (bool) {
-        return approveAndCall(spender, amount, "");
-    }
-
-    /**
-     * @notice 授权 Token 并触发被授权合约的 `onApprovalReceived` 回调（附带额外数据）
-     * @dev 流程：
-     *      1. 调用标准 ERC20 approve 完成授权
-     *      2. 检查 `spender` 是否为合约地址
-     *      3. 调用 `spender.onApprovalReceived(owner, amount, data)`
-     *      4. 验证返回值必须为正确的 selector，否则 revert
-     *
-     * @param spender   被授权的合约地址（必须实现 IERC1363Spender）
-     * @param amount    授权数量
-     * @param data      附带的额外数据（会透传给 `onApprovalReceived`）
-     * @return bool     始终返回 true，失败时 revert
-     */
-    function approveAndCall(
-        address spender,
-        uint256 amount,
-        bytes memory data
-    ) public returns (bool) {
-        // 步骤 1：执行标准 ERC20 授权
-        approve(spender, amount);
-
-        // 步骤 2 & 3：验证被授权方并触发回调
-        _checkAndCallApprovalReceived(msg.sender, spender, amount, data);
-
-        emit ApprovalWithCallback(msg.sender, spender, amount, data);
-        return true;
-    }
 
     // ──────────────────────────────────────────────────────────────────────────
     // 内部辅助函数
@@ -242,32 +188,6 @@ contract ERC1363Token is ERC20 {
         );
     }
 
-    /**
-     * @dev 内部函数：检查 `spender` 是否为合约，并调用其 `onApprovalReceived`，验证返回值。
-     * @param owner     Token 持有者（授权方）
-     * @param spender   被授权方（目标合约）
-     * @param amount    授权数量
-     * @param data      透传数据
-     */
-    function _checkAndCallApprovalReceived(
-        address owner,
-        address spender,
-        uint256 amount,
-        bytes memory data
-    ) private {
-        require(_isContract(spender), "ERC1363: approve to non-contract address");
-
-        bytes4 retval = IERC1363Spender(spender).onApprovalReceived(
-            owner,
-            amount,
-            data
-        );
-
-        require(
-            retval == ON_APPROVAL_RECEIVED,
-            "ERC1363: spender returned wrong selector"
-        );
-    }
 
     /**
      * @dev 辅助函数：判断地址是否为合约（通过检查 extcodesize）
